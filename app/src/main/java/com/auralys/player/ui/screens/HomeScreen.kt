@@ -1,6 +1,5 @@
 package com.auralys.player.ui.screens
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,7 +35,8 @@ import com.auralys.player.ui.theme.*
 fun HomeScreen(
     tracks: List<AudioTrack>,
     controller: MusicPlayerController,
-    onOpenListenTogether: () -> Unit
+    onOpenListenTogether: () -> Unit,
+    onOpenNowPlaying: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var isLiquidGlass by remember { mutableStateOf(true) }
@@ -52,13 +52,9 @@ fun HomeScreen(
         }
     }
 
-    // Latar belakang dengan pendar cahaya halus (Bistre + Garnet + Goldfinch) pada mode Liquid Glass
     val rootBackground = if (isLiquidGlass) {
         Brush.radialGradient(
-            colors = listOf(
-                GarnetDeep.copy(alpha = 0.45f),
-                BistreBg
-            ),
+            colors = listOf(GarnetDeep.copy(alpha = 0.45f), BistreBg),
             radius = 900f
         )
     } else {
@@ -76,7 +72,6 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
         ) {
-            // Top Bar: Judul + Switch Editorial / Liquid Glass + Tombol Dengar Bersama
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -96,7 +91,6 @@ fun HomeScreen(
                 )
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Pill Switcher Editorial / Liquid Glass
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -114,7 +108,6 @@ fun HomeScreen(
                         )
                     }
 
-                    // Tombol Dengar Bersama
                     IconButton(
                         onClick = onOpenListenTogether,
                         modifier = Modifier
@@ -143,7 +136,6 @@ fun HomeScreen(
                 )
             }
 
-            // Filter Suasana Hati (Mood Chips)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -177,7 +169,6 @@ fun HomeScreen(
                 Text("Panggilan cepat", color = ButterText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
 
-                // Grid Panggilan Cepat (3 Kolom seperti di video)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -186,7 +177,7 @@ fun HomeScreen(
                 ) {
                     items(filteredTracks.take(6)) { track ->
                         QuickPickCard(track = track, isLiquidGlass = isLiquidGlass) {
-                            controller.playTrack(track)
+                            controller.setQueueAndPlay(filteredTracks, track)
                         }
                     }
                 }
@@ -196,7 +187,6 @@ fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
-            // Daftar Lagu MP3
             if (filteredTracks.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -207,7 +197,7 @@ fun HomeScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(bottom = 160.dp),
+                    contentPadding = PaddingValues(bottom = 175.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredTracks) { track ->
@@ -215,14 +205,14 @@ fun HomeScreen(
                             track = track,
                             isCurrent = controller.currentTrack?.id == track.id,
                             isLiquidGlass = isLiquidGlass,
-                            onClick = { controller.playTrack(track) }
+                            onClick = { controller.setQueueAndPlay(filteredTracks, track) }
                         )
                     }
                 }
             }
         }
 
-        // Mini-Player + Navbar Lensa Mengambang di Bagian Bawah
+        // Mini-Player (di atas) + Navbar Lensa (di bawah) tersusun rapi dalam satu Column
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -236,8 +226,9 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(if (isLiquidGlass) Color(0xCC2E0705) else BistreSurface)
-                        .border(1.dp, GoldfinchAccent.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                        .background(if (isLiquidGlass) Color(0xE62E0705) else BistreSurface)
+                        .border(1.dp, GoldfinchAccent.copy(alpha = 0.7f), RoundedCornerShape(18.dp))
+                        .clickable { onOpenNowPlaying() }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Box(
@@ -290,9 +281,7 @@ private fun QuickPickCard(track: AudioTrack, isLiquidGlass: Boolean, onClick: ()
                 .fillMaxWidth()
                 .height(64.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(
-                    Brush.linearGradient(listOf(GarnetDeep, IndianRedMuted, GoldfinchAccent))
-                )
+                .background(Brush.linearGradient(listOf(GarnetDeep, IndianRedMuted, GoldfinchAccent)))
         ) {
             Icon(Icons.Rounded.Album, contentDescription = null, tint = ButterText, modifier = Modifier.size(30.dp))
         }
