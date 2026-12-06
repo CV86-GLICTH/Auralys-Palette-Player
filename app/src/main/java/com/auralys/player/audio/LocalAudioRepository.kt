@@ -4,13 +4,16 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import java.io.File
 
 data class AudioTrack(
     val id: Long,
     val title: String,
     val artist: String,
     val duration: Long,
-    val uri: Uri
+    val uri: Uri,
+    val isOnline: Boolean = false,
+    val streamId: String? = null
 )
 
 object LocalAudioRepository {
@@ -40,6 +43,28 @@ object LocalAudioRepository {
                 val uri = ContentUris.withAppendedId(collection, id)
                 if (duration > 5000L) {
                     tracks.add(AudioTrack(id, title, artist, duration, uri))
+                }
+            }
+        }
+
+        // Muat juga lagu offline yang diunduh dari menu Online
+        val offlineDir = File(context.filesDir, "offline_audio")
+        if (offlineDir.exists()) {
+            offlineDir.listFiles()?.forEach { file ->
+                if (file.extension == "m4a" || file.extension == "mp3") {
+                    val parts = file.nameWithoutExtension.split("___")
+                    val title = parts.getOrNull(0) ?: file.nameWithoutExtension
+                    val artist = parts.getOrNull(1) ?: "Offline Download"
+                    tracks.add(
+                        AudioTrack(
+                            id = file.absolutePath.hashCode().toLong(),
+                            title = title,
+                            artist = artist,
+                            duration = 180000L,
+                            uri = Uri.fromFile(file),
+                            isOnline = false
+                        )
+                    )
                 }
             }
         }
