@@ -18,6 +18,44 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Generate Android Launcher Icons from app_icon.png
+        run: |
+          python3 -m pip install pillow
+          python3 - << 'EOF'
+          import os
+          from PIL import Image
+
+          src = "app_icon.png"
+          if os.path.exists(src):
+              img = Image.open(src).convert("RGBA")
+              os.makedirs("app/src/main/res/mipmap-xxxhdpi", exist_ok=True)
+              os.makedirs("app/src/main/res/mipmap-anydpi-v26", exist_ok=True)
+              os.makedirs("app/src/main/res/values", exist_ok=True)
+
+              # Simpan versi full & foreground untuk adaptive icon
+              img.resize((512, 512), Image.LANCZOS).save("app/src/main/res/mipmap-xxxhdpi/ic_launcher.png")
+              img.resize((512, 512), Image.LANCZOS).save("app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png")
+
+              # Beri padding aman agar gambar bulat tidak terpotong di launcher
+              fg = Image.new("RGBA", (432, 432), (0, 0, 0, 0))
+              resized = img.resize((300, 300), Image.LANCZOS)
+              fg.paste(resized, (66, 66), resized)
+              fg.save("app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png")
+
+              with open("app/src/main/res/values/ic_launcher_background.xml", "w") as f:
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#000000</color>\n</resources>\n')
+
+              adaptive_xml = '''<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>'''
+              with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml", "w") as f:
+                  f.write(adaptive_xml)
+              with open("app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml", "w") as f:
+                  f.write(adaptive_xml)
+          EOF
+
       - name: Accept Android Licenses & Install API 36
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
