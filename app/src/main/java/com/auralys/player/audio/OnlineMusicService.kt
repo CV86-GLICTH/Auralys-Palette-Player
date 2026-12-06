@@ -17,7 +17,6 @@ data class LyricLine(
 )
 
 object OnlineMusicService {
-    // Daftar instance Invidious & Piped publik yang mendukung API pencarian & audio stream
     private val invidiousInstances = listOf(
         "https://inv.nadeko.net",
         "https://invidious.nerdvpn.de",
@@ -35,13 +34,13 @@ object OnlineMusicService {
         if (query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode(query, "UTF-8")
 
-        // 1. Coba cari lewat Invidious API (lebih stabil untuk pencarian lagu/video)
+        // 1. Cari lewat Invidious API
         for (baseUrl in invidiousInstances) {
             try {
                 val url = URL("$baseUrl/api/v1/search?q=$encoded&type=video")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
+                    connectTimeout = 5000
+                    readTimeout = 5000
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
                 }
                 if (conn.responseCode == 200) {
@@ -51,15 +50,12 @@ object OnlineMusicService {
                         val item = arr.getJSONObject(i)
                         val videoId = item.optString("videoId", "")
                         if (videoId.isNotEmpty()) {
-                            val title = item.optString("title", "Unknown")
-                            val author = item.optString("author", "YouTube Music")
-                            val lengthSec = item.optLong("lengthSeconds", 180L)
                             results.add(
                                 AudioTrack(
                                     id = videoId.hashCode().toLong(),
-                                    title = title,
-                                    artist = author,
-                                    duration = lengthSec * 1000L,
+                                    title = item.optString("title", "Unknown"),
+                                    artist = item.optString("author", "YouTube Music"),
+                                    duration = item.optLong("lengthSeconds", 180L) * 1000L,
                                     uri = Uri.EMPTY,
                                     isOnline = true,
                                     streamId = videoId
@@ -78,8 +74,8 @@ object OnlineMusicService {
             try {
                 val url = URL("$baseUrl/search?q=$encoded&filter=all")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
+                    connectTimeout = 5000
+                    readTimeout = 5000
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
                 }
                 if (conn.responseCode == 200) {
@@ -112,65 +108,107 @@ object OnlineMusicService {
     }
 
     suspend fun resolveAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-        // 1. Coba ambil stream audio dari Invidious
-        for (baseUrl in invidiousInstances) {
+        // METODE 1 (Paling Cepat & Stabil): InnerTube Android Client API langsung dari HP pengguna
+        val androidClients = listOf(
+            Triple("ANDROID_MUSIC", "7.11.50", "com.google.android.apps.youtube.music/7.11.50 (Linux; U; Android 13) gzip"),
+            Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 13) gzip"),
+            Triple("IOS", "19.29.1", "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)")
+        )
+
+        for ((clientName, clientVersion, userAgent) in androidClients) {
             try {
-                val url = URL("$baseUrl/api/v1/videos/$videoId")
+                val url = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
                     connectTimeout = 6000
                     readTimeout = 6000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("User-Agent", userAgent)
                 }
+
+                val payload = JSONObject().apply {
+                    put("videoId", videoId)
+                    put("context", JSONObject().apply {
+                        put("client", JSONObject().apply {
+                            put("clientName", clientName)
+                            put("clientVersion", clientVersion)
+                            put("hl", "id")
+                            put("gl", "ID")
+                        })
+                    })
+                }
+
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+
                 if (conn.responseCode == 200) {
-                    val obj = JSONObject(conn.inputStream.bufferedReader().readText())
-                    val adaptive = obj.optJSONArray("adaptiveFormats") ?: continue
-                    var bestUrl: String? = null
+                    val root = JSONObject(conn.inputStream.bufferedReader().readText())
+                    val streamingData = root.optJSONObject("streamingData") ?: continue
+                    val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: JSONArray()
+
+                    var bestAudioUrl: String? = null
                     var bestBitrate = -1
                     for (i in 0 until adaptive.length()) {
                         val fmt = adaptive.getJSONObject(i)
-                        val type = fmt.optString("type", "")
-                        if (type.startsWith("audio/")) {
+                        val mime = fmt.optString("mimeType", "")
+                        val directUrl = fmt.optString("url", "")
+                        if (mime.startsWith("audio/") && directUrl.isNotEmpty()) {
                             val bitrate = fmt.optInt("bitrate", 0)
-                            val streamUrl = fmt.optString("url", "")
-                            if (streamUrl.isNotEmpty() && bitrate > bestBitrate) {
+                            if (bitrate > bestBitrate) {
                                 bestBitrate = bitrate
-                                bestUrl = streamUrl
+                                bestAudioUrl = directUrl
                             }
                         }
                     }
-                    if (bestUrl != null) return@withContext bestUrl
+                    if (bestAudioUrl != null) return@withContext bestAudioUrl
                 }
             } catch (_: Exception) {
             }
         }
 
-        // 2. Cadangan: ambil stream audio dari Piped
-        for (baseUrl in pipedInstances) {
+        // METODE 2 (Cadangan): Invidious proxy stream
+        for (baseUrl in invidiousInstances) {
             try {
-                val url = URL("$baseUrl/streams/$videoId")
+                val url = URL("$baseUrl/api/v1/videos/$videoId")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
+                    connectTimeout = 5000
+                    readTimeout = 5000
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
                 }
                 if (conn.responseCode == 200) {
-                    val audioStreams = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("audioStreams") ?: continue
-                    var bestUrl: String? = null
-                    var bestBitrate = -1
-                    for (i in 0 until audioStreams.length()) {
-                        val stream = audioStreams.getJSONObject(i)
-                        val bitrate = stream.optInt("bitrate", 0)
-                        val streamUrl = stream.optString("url", "")
-                        if (streamUrl.isNotEmpty() && bitrate > bestBitrate) {
-                            bestBitrate = bitrate
-                            bestUrl = streamUrl
+                    val obj = JSONObject(conn.inputStream.bufferedReader().readText())
+                    val adaptive = obj.optJSONArray("adaptiveFormats") ?: continue
+                    for (i in 0 until adaptive.length()) {
+                        val fmt = adaptive.getJSONObject(i)
+                        if (fmt.optString("type", "").startsWith("audio/")) {
+                            val streamUrl = fmt.optString("url", "")
+                            if (streamUrl.isNotEmpty()) return@withContext streamUrl
                         }
                     }
-                    if (bestUrl != null) return@withContext bestUrl
                 }
             } catch (_: Exception) {
             }
         }
+
+        // METODE 3 (Cadangan Terakhir): Piped stream
+        for (baseUrl in pipedInstances) {
+            try {
+                val url = URL("$baseUrl/streams/$videoId")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                if (conn.responseCode == 200) {
+                    val audioStreams = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("audioStreams") ?: continue
+                    for (i in 0 until audioStreams.length()) {
+                        val streamUrl = audioStreams.getJSONObject(i).optString("url", "")
+                        if (streamUrl.isNotEmpty()) return@withContext streamUrl
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         null
     }
 
@@ -186,6 +224,7 @@ object OnlineMusicService {
             val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
                 readTimeout = 15000
+                setRequestProperty("User-Agent", "com.google.android.apps.youtube.music/7.11.50 (Linux; U; Android 13) gzip")
             }
             conn.inputStream.use { input ->
                 outFile.outputStream().use { output ->
@@ -200,7 +239,7 @@ object OnlineMusicService {
 
     suspend fun fetchSyncedLyrics(title: String, artist: String): List<LyricLine> = withContext(Dispatchers.IO) {
         try {
-            val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?]"), "").trim()
+            val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?]|Official.*|Video.*|Lirik.*", RegexOption.IGNORE_CASE), "").trim()
             val q = URLEncoder.encode("$cleanTitle $artist", "UTF-8")
             val url = URL("https://lrclib.net/api/search?q=$q")
             val conn = (url.openConnection() as HttpURLConnection).apply {
