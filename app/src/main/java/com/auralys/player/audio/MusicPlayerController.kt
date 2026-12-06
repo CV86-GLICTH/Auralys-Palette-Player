@@ -3,6 +3,7 @@ package com.auralys.player.audio
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -15,9 +16,14 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MusicPlayerController(private val context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
 
@@ -27,6 +33,8 @@ class MusicPlayerController(private val context: Context) {
         private set
     var isPlaying by mutableStateOf(false)
         private set
+    var isLoadingStream by mutableStateOf(false)
+        private set
     var isShuffleEnabled by mutableStateOf(false)
         private set
     var currentPositionMs by mutableLongStateOf(0L)
@@ -34,6 +42,13 @@ class MusicPlayerController(private val context: Context) {
     var durationMs by mutableLongStateOf(0L)
         private set
     var sleepTimerMinutes by mutableIntStateOf(0)
+        private set
+
+    var syncedLyrics by mutableStateOf<List<LyricLine>>(emptyList())
+        private set
+    var userPlaylists by mutableStateOf<List<UserPlaylist>>(PlaylistStorage.loadPlaylists(context))
+        private set
+    var recentPlayed by mutableStateOf<List<AudioTrack>>(emptyList())
         private set
 
     init {
@@ -51,6 +66,7 @@ class MusicPlayerController(private val context: Context) {
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     syncStateFromPlayer(controller)
+                    currentTrack?.let { loadLyricsFor(it) }
                 }
 
                 override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -74,22 +90,60 @@ class MusicPlayerController(private val context: Context) {
         }
     }
 
+    private fun loadLyricsFor(track: AudioTrack) {
+        syncedLyrics = emptyList()
+        scope.launch {
+            syncedLyrics = OnlineMusicService.fetchSyncedLyrics(track.title, track.artist)
+        }
+    }
+
     suspend fun pollProgress() {
         while (true) {
             mediaController?.let {
                 currentPositionMs = it.currentPosition.coerceAtLeast(0L)
                 if (it.duration > 0L) durationMs = it.duration
             }
-            delay(500L)
+            delay(300L)
         }
     }
 
     fun setQueueAndPlay(tracks: List<AudioTrack>, startTrack: AudioTrack) {
-        playlist = tracks
         currentTrack = startTrack
+        recentPlayed = (listOf(startTrack) + recentPlayed.filterNot { it.id == startTrack.id }).take(10)
+        loadLyricsFor(startTrack)
+
+        if (startTrack.isOnline && startTrack.streamId != null) {
+            playlist = listOf(startTrack)
+            isLoadingStream = true
+            scope.launch {
+                val streamUrl = OnlineMusicService.resolveAudioStreamUrl(startTrack.streamId)
+                isLoadingStream = false
+                if (streamUrl != null) {
+                    val item = MediaItem.Builder()
+                        .setMediaId(startTrack.id.toString())
+                        .setUri(Uri.parse(streamUrl))
+                        .setMediaMetadata(
+                            MediaMetadata.Builder()
+                                .setTitle(startTrack.title)
+                                .setArtist(startTrack.artist)
+                                .build()
+                        )
+                        .build()
+                    mediaController?.setMediaItem(item)
+                    mediaController?.prepare()
+                    mediaController?.play()
+                } else {
+                    Toast.makeText(context, "Gagal memuat stream audio online", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+
+        val localOnly = tracks.filter { !it.isOnline }
+        playlist = localOnly
         val controller = mediaController ?: return
 
-        val mediaItems = tracks.map { track ->
+        val mediaItems = localOnly.map { track ->
             MediaItem.Builder()
                 .setMediaId(track.id.toString())
                 .setUri(track.uri)
@@ -102,10 +156,41 @@ class MusicPlayerController(private val context: Context) {
                 .build()
         }
 
-        val startIndex = tracks.indexOfFirst { it.id == startTrack.id }.coerceAtLeast(0)
+        val startIndex = localOnly.indexOfFirst { it.id == startTrack.id }.coerceAtLeast(0)
         controller.setMediaItems(mediaItems, startIndex, 0L)
         controller.prepare()
         controller.play()
+    }
+
+    fun saveTrackOffline(track: AudioTrack, onComplete: () -> Unit) {
+        Toast.makeText(context, "Mengunduh ${track.title} untuk mode offline...", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val file = OnlineMusicService.downloadForOffline(context, track)
+            if (file != null) {
+                Toast.makeText(context, "Tersimpan offline: ${track.title}", Toast.LENGTH_SHORT).show()
+                onComplete()
+            } else {
+                Toast.makeText(context, "Gagal mengunduh lagu", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun createPlaylist(name: String) {
+        if (name.isBlank()) return
+        val updated = userPlaylists + UserPlaylist(name.trim(), emptyList())
+        userPlaylists = updated
+        PlaylistStorage.savePlaylists(context, updated)
+    }
+
+    fun addTrackToPlaylist(playlistName: String, track: AudioTrack) {
+        val updated = userPlaylists.map { pl ->
+            if (pl.name == playlistName && pl.tracks.none { it.id == track.id }) {
+                pl.copy(tracks = pl.tracks + track)
+            } else pl
+        }
+        userPlaylists = updated
+        PlaylistStorage.savePlaylists(context, updated)
+        Toast.makeText(context, "Ditambahkan ke $playlistName", Toast.LENGTH_SHORT).show()
     }
 
     fun togglePlayPause() {
@@ -113,14 +198,8 @@ class MusicPlayerController(private val context: Context) {
         if (controller.isPlaying) controller.pause() else controller.play()
     }
 
-    fun skipNext() {
-        mediaController?.seekToNextMediaItem()
-    }
-
-    fun skipPrevious() {
-        mediaController?.seekToPreviousMediaItem()
-    }
-
+    fun skipNext() = mediaController?.seekToNextMediaItem()
+    fun skipPrevious() = mediaController?.seekToPreviousMediaItem()
     fun seekTo(positionMs: Long) {
         mediaController?.seekTo(positionMs)
         currentPositionMs = positionMs
@@ -142,7 +221,6 @@ class MusicPlayerController(private val context: Context) {
     }
 
     fun release() {
-        // Hanya melepas koneksi UI ke Service; audio tetap menyala di latar belakang!
         controllerFuture?.let { MediaController.releaseFuture(it) }
     }
 }
