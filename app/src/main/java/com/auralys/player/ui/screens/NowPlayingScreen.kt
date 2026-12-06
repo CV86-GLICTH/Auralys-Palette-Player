@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,7 +23,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,8 +36,9 @@ fun NowPlayingScreen(
     onCollapse: () -> Unit
 ) {
     val track = controller.currentTrack ?: return
-    var isLiked by remember(track.id) { mutableStateOf(false) }
     var showLyricsSheet by remember { mutableStateOf(false) }
+    var showAddToPlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
 
     val duration = controller.durationMs.coerceAtLeast(track.duration).coerceAtLeast(1L)
@@ -43,25 +46,88 @@ fun NowPlayingScreen(
     var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
     var isDraggingSlider by remember { mutableStateOf(false) }
 
-    LaunchedEffect(position, isDraggingSlider) {
-        if (!isDraggingSlider) {
-            sliderPosition = position.toFloat()
+    val lyrics = controller.syncedLyrics
+    val activeLyricIndex = remember(lyrics, position) {
+        lyrics.indexOfLast { it.timeMs <= position }
+    }
+    val lyricListState = rememberLazyListState()
+
+    LaunchedEffect(activeLyricIndex, showLyricsSheet) {
+        if (showLyricsSheet && activeLyricIndex >= 0) {
+            lyricListState.animateScrollToItem((activeLyricIndex - 1).coerceAtLeast(0))
         }
     }
 
-    // Latar belakang gradien hangat ala Spotify (Garnet -> Bistre)
+    LaunchedEffect(position, isDraggingSlider) {
+        if (!isDraggingSlider) sliderPosition = position.toFloat()
+    }
+
+    if (showAddToPlaylistDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddToPlaylistDialog = false },
+            containerColor = BistreSurface,
+            title = { Text("Tambahkan ke Playlist", color = ButterText, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        placeholder = { Text("Buat playlist baru...", color = ButterText.copy(alpha = 0.5f)) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = ButterText,
+                            unfocusedTextColor = ButterText,
+                            focusedBorderColor = GoldfinchAccent,
+                            unfocusedBorderColor = IndianRedMuted
+                        )
+                    )
+                    Button(
+                        onClick = {
+                            if (newPlaylistName.isNotBlank()) {
+                                controller.createPlaylist(newPlaylistName)
+                                controller.addTrackToPlaylist(newPlaylistName.trim(), track)
+                                newPlaylistName = ""
+                                showAddToPlaylistDialog = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldfinchAccent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("+ Buat & Simpan", color = BistreBg, fontWeight = FontWeight.Bold)
+                    }
+
+                    controller.userPlaylists.forEach { pl ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(GarnetDeep.copy(alpha = 0.4f))
+                                .clickable {
+                                    controller.addTrackToPlaylist(pl.name, track)
+                                    showAddToPlaylistDialog = false
+                                }
+                                .padding(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = GoldfinchAccent)
+                            Spacer(Modifier.width(10.dp))
+                            Text("${pl.name} (${pl.tracks.size} lagu)", color = ButterText)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddToPlaylistDialog = false }) {
+                    Text("Tutup", color = GoldfinchAccent)
+                }
+            }
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        GarnetDeep,
-                        Color(0xFF4A0703),
-                        BistreBg
-                    )
-                )
-            )
+            .background(Brush.verticalGradient(listOf(GarnetDeep, Color(0xFF4A0703), BistreBg)))
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 22.dp, vertical = 10.dp)
@@ -70,95 +136,107 @@ fun NowPlayingScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 1. Header Atas: Tombol Turun + Info Sumber Playlist + Menu Titik Tiga
+            // Header Atas
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 IconButton(onClick = onCollapse) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Tutup",
-                        tint = ButterText,
-                        modifier = Modifier.size(32.dp)
-                    )
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Tutup", tint = ButterText, modifier = Modifier.size(32.dp))
                 }
-
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Memainkan dari Pustaka Lokal",
+                        text = if (track.isOnline) "Memainkan dari YouTube Music" else "Memainkan dari Pustaka Lokal",
                         color = ButterText.copy(alpha = 0.75f),
                         fontSize = 11.sp
                     )
-                    Text(
-                        text = "Auralys — Koleksi MP3",
-                        color = ButterText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("Auralys Audio", color = ButterText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
-
                 IconButton(onClick = { showLyricsSheet = !showLyricsSheet }) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Opsi",
-                        tint = ButterText
-                    )
+                    Icon(Icons.Rounded.Lyrics, contentDescription = "Lirik", tint = if (lyrics.isNotEmpty()) GoldfinchAccent else ButterText)
                 }
             }
 
-            // 2. Artwork Besar di Tengah (Gaya Kartu Album Spotify)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .padding(vertical = 8.dp)
-                    .shadow(24.dp, RoundedCornerShape(18.dp))
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                GoldfinchAccent,
-                                IndianRedMuted,
-                                GarnetDeep,
-                                BistreBg
+            // Tengah: Beralih antara Artwork Besar atau Synced Lyrics Fullscreen
+            if (showLyricsSheet) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(vertical = 8.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0x66210100))
+                        .border(1.dp, IndianRedMuted.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                        .padding(16.dp)
+                ) {
+                    if (lyrics.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                "Synced lyrics tidak tersedia untuk lagu ini.\nPastikan judul lagu & artis sesuai.",
+                                color = ButterText.copy(alpha = 0.7f),
+                                fontSize = 14.sp
                             )
+                        }
+                    } else {
+                        LazyColumn(
+                            state = lyricListState,
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(lyrics) { idx, line ->
+                                val isActive = idx == activeLyricIndex
+                                Text(
+                                    text = line.text,
+                                    color = if (isActive) ButterText else ButterText.copy(alpha = 0.42f),
+                                    fontSize = if (isActive) 20.sp else 16.sp,
+                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { controller.seekTo(line.timeMs) }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .padding(vertical = 8.dp)
+                        .shadow(24.dp, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Brush.linearGradient(listOf(GoldfinchAccent, IndianRedMuted, GarnetDeep, BistreBg)))
+                        .border(1.dp, ButterText.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.Album, contentDescription = null, tint = ButterText.copy(alpha = 0.9f), modifier = Modifier.size(110.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = if (controller.isLoadingStream) "MEMUAT STREAM..." else "AURALYS AUDIO",
+                            color = ButterText.copy(alpha = 0.75f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp
                         )
-                    )
-                    .border(1.dp, ButterText.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Rounded.Album,
-                        contentDescription = null,
-                        tint = ButterText.copy(alpha = 0.9f),
-                        modifier = Modifier.size(110.dp)
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "AURALYS AUDIO",
-                        color = ButterText.copy(alpha = 0.7f),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
+                    }
                 }
             }
 
-            // 3. Baris Sorotan Lirik + Judul Lagu + Artis + Tombol Tambah (+)
+            // Kontrol Bawah
             Column(modifier = Modifier.fillMaxWidth()) {
+                // Baris lirik aktif langsung muncul di atas judul lagu seperti screenshot Spotify
+                val currentLyricText = lyrics.getOrNull(activeLyricIndex)?.text ?: "♪ ${track.title}"
                 Text(
-                    text = "♪ ${track.title}",
-                    color = ButterText.copy(alpha = 0.85f),
+                    text = currentLyricText,
+                    color = GoldfinchAccent,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -166,47 +244,24 @@ fun NowPlayingScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = track.title,
-                            color = ButterText,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            color = ButterText.copy(alpha = 0.7f),
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(track.title, color = ButterText, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist, color = ButterText.copy(alpha = 0.7f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
+                    // Tombol (+) untuk Tambah ke Playlist
                     IconButton(
-                        onClick = { isLiked = !isLiked },
+                        onClick = { showAddToPlaylistDialog = true },
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .border(
-                                width = 1.8.dp,
-                                color = if (isLiked) GoldfinchAccent else ButterText,
-                                shape = CircleShape
-                            )
-                            .background(if (isLiked) GoldfinchAccent else Color.Transparent)
+                            .border(1.8.dp, ButterText, CircleShape)
                     ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Check else Icons.Rounded.Add,
-                            contentDescription = "Favorit",
-                            tint = if (isLiked) BistreBg else ButterText,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Rounded.Add, contentDescription = "Tambah ke Playlist", tint = ButterText, modifier = Modifier.size(20.dp))
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // 4. Seekbar Durasi Interaktif + Waktu (0:03 — 3:54)
                 Slider(
                     value = sliderPosition,
                     onValueChange = {
@@ -226,53 +281,28 @@ fun NowPlayingScreen(
                     modifier = Modifier.fillMaxWidth().height(24.dp)
                 )
 
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = formatTime(sliderPosition.toLong()),
-                        color = ButterText.copy(alpha = 0.75f),
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        text = formatTime(duration),
-                        color = ButterText.copy(alpha = 0.75f),
-                        fontSize = 11.sp
-                    )
+                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text(formatTime(sliderPosition.toLong()), color = ButterText.copy(alpha = 0.75f), fontSize = 11.sp)
+                    Text(formatTime(duration), color = ButterText.copy(alpha = 0.75f), fontSize = 11.sp)
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
 
-                // 5. Tombol Kontrol Utama: Shuffle, Prev, Play/Pause Bulat Besar, Next, Sleep Timer
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     IconButton(onClick = { controller.toggleShuffle() }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = "Acak",
-                            tint = if (controller.isShuffleEnabled) GoldfinchAccent else ButterText.copy(alpha = 0.7f),
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Icon(Icons.Rounded.Shuffle, contentDescription = "Acak", tint = if (controller.isShuffleEnabled) GoldfinchAccent else ButterText.copy(alpha = 0.7f))
                     }
-
                     IconButton(onClick = { controller.skipPrevious() }) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipPrevious,
-                            contentDescription = "Sebelumnya",
-                            tint = ButterText,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        Icon(Icons.Rounded.SkipPrevious, contentDescription = "Sebelumnya", tint = ButterText, modifier = Modifier.size(36.dp))
                     }
-
-                    // Tombol Play / Pause Bulat Besar
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(66.dp)
+                            .size(64.dp)
                             .clip(CircleShape)
                             .background(ButterText)
                             .clickable { controller.togglePlayPause() }
@@ -281,116 +311,78 @@ fun NowPlayingScreen(
                             imageVector = if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = "Play/Pause",
                             tint = BistreBg,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
-
                     IconButton(onClick = { controller.skipNext() }) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "Berikutnya",
-                            tint = ButterText,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        Icon(Icons.Rounded.SkipNext, contentDescription = "Berikutnya", tint = ButterText, modifier = Modifier.size(36.dp))
                     }
-
                     IconButton(onClick = { controller.cycleSleepTimer() }) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Timer,
-                                contentDescription = "Timer Tidur",
-                                tint = if (controller.sleepTimerMinutes > 0) GoldfinchAccent else ButterText.copy(alpha = 0.7f),
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                        Icon(Icons.Rounded.Timer, contentDescription = "Timer", tint = if (controller.sleepTimerMinutes > 0) GoldfinchAccent else ButterText.copy(alpha = 0.7f))
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
-                // 6. Baris Ikon Bawah (Perangkat, Share, Antrean)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.SpeakerGroup,
-                            contentDescription = "Perangkat",
-                            tint = GoldfinchAccent,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Rounded.SpeakerGroup, contentDescription = null, tint = GoldfinchAccent, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (controller.sleepTimerMinutes > 0) "Timer ${controller.sleepTimerMinutes}m" else "Perangkat Ini",
+                            text = if (track.isOnline) "Online Stream (Tanpa Iklan)" else "Mode Offline Lokal",
                             color = GoldfinchAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Icon(
-                            imageVector = Icons.Rounded.Share,
+                            Icons.Rounded.Share,
                             contentDescription = "Bagikan",
                             tint = ButterText.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clickable {
-                                    clipboard.setText(AnnotatedString("${track.title} - ${track.artist}"))
-                                }
+                            modifier = Modifier.size(20.dp).clickable {
+                                clipboard.setText(AnnotatedString("${track.title} - ${track.artist}"))
+                            }
                         )
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                            Icons.AutoMirrored.Rounded.QueueMusic,
                             contentDescription = "Antrean",
                             tint = ButterText.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clickable { onCollapse() }
+                            modifier = Modifier.size(22.dp).clickable { onCollapse() }
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
-                // 7. Kartu "Pratinjau lirik" di Bawah (Seperti Spotify)
-                Column(
+                // Kartu Pratinjau Lirik
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(GarnetDeep)
                         .border(1.dp, IndianRedMuted.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                         .clickable { showLyricsSheet = !showLyricsSheet }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .padding(horizontal = 16.dp, vertical = 13.dp)
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Pratinjau lirik",
-                            color = ButterText,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Icon(
-                            imageVector = if (showLyricsSheet) Icons.Rounded.ExpandMore else Icons.Rounded.OpenInFull,
-                            contentDescription = null,
-                            tint = ButterText,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    if (showLyricsSheet) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Memutar file audio lokal:\n${track.title}\nArtis: ${track.artist}\n\n(Audio tetap berjalan di atas aplikasi lain saat layar dikunci atau berpindah aplikasi)",
-                            color = ButterText.copy(alpha = 0.9f),
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp
-                        )
-                    }
+                    Text(
+                        text = if (showLyricsSheet) "Tutup pratinjau lirik" else "Pratinjau lirik (${lyrics.size} baris)",
+                        color = ButterText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = if (showLyricsSheet) Icons.Rounded.ExpandMore else Icons.Rounded.OpenInFull,
+                        contentDescription = null,
+                        tint = ButterText,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
         }
