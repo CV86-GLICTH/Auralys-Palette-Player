@@ -75,15 +75,21 @@ fun HomeScreen(
     }
 
     fun executeOnlineSearch(q: String) {
-        if (q.isBlank()) return
-        PlaylistStorage.addSearchHistory(context, q)
-        searchHistory = PlaylistStorage.loadSearchHistory(context)
-        isSearchingOnline = true
-        scope.launch {
-            onlineResults = OnlineMusicService.searchYouTubeMusic(q)
-            isSearchingOnline = false
+    if (q.isBlank()) return
+    PlaylistStorage.addSearchHistory(context, q)
+    searchHistory = PlaylistStorage.loadSearchHistory(context)
+    isSearchingOnline = true
+    searchStatusMessage = ""
+    scope.launch {
+        val res = OnlineMusicService.searchYouTubeMusic(q)
+        onlineResults = res
+        isSearchingOnline = false
+        if (res.isEmpty()) {
+            searchStatusMessage = "Tidak ada hasil atau server sibuk. Coba ketuk Cari lagi."
         }
     }
+}
+
 
     // Dialog Buat Playlist Baru
     if (showNewPlaylistDialog) {
