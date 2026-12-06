@@ -56,6 +56,7 @@ fun HomeScreen(
     var isYouTubeMode by remember { mutableStateOf(true) }
     var onlineResults by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
     var isSearchingOnline by remember { mutableStateOf(false) }
+    var searchStatusMessage by remember { mutableStateOf("") }
     var searchHistory by remember { mutableStateOf(PlaylistStorage.loadSearchHistory(context)) }
 
     // State Playlist
