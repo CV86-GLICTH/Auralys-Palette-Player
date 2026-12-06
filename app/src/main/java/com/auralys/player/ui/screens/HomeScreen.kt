@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -75,21 +76,20 @@ fun HomeScreen(
     }
 
     fun executeOnlineSearch(q: String) {
-    if (q.isBlank()) return
-    PlaylistStorage.addSearchHistory(context, q)
-    searchHistory = PlaylistStorage.loadSearchHistory(context)
-    isSearchingOnline = true
-    searchStatusMessage = ""
-    scope.launch {
-        val res = OnlineMusicService.searchYouTubeMusic(q)
-        onlineResults = res
-        isSearchingOnline = false
-        if (res.isEmpty()) {
-            searchStatusMessage = "Tidak ada hasil atau server sibuk. Coba ketuk Cari lagi."
+        if (q.isBlank()) return
+        PlaylistStorage.addSearchHistory(context, q)
+        searchHistory = PlaylistStorage.loadSearchHistory(context)
+        isSearchingOnline = true
+        searchStatusMessage = ""
+        scope.launch {
+            val res = OnlineMusicService.searchYouTubeMusic(q)
+            onlineResults = res
+            isSearchingOnline = false
+            if (res.isEmpty()) {
+                searchStatusMessage = "Tidak ada hasil atau server sibuk. Coba ketuk panah Cari lagi."
+            }
         }
     }
-}
-
 
     // Dialog Buat Playlist Baru
     if (showNewPlaylistDialog) {
@@ -231,7 +231,7 @@ fun HomeScreen(
                 }
             }
 
-            // TAB 1: CARI (Gaya YouTube | Ponsel seperti Referensi Gambar)
+            // TAB 1: CARI (Gaya YouTube | Ponsel)
             if (selectedTab == 1) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -239,12 +239,20 @@ fun HomeScreen(
                     placeholder = { Text("Cari lagu, album, artis...", color = ButterText.copy(alpha = 0.5f)) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = ButterText) },
                     trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = {
-                                searchQuery = ""
-                                onlineResults = emptyList()
-                            }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Hapus", tint = ButterText)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = {
+                                    searchQuery = ""
+                                    onlineResults = emptyList()
+                                    searchStatusMessage = ""
+                                }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Hapus", tint = ButterText)
+                                }
+                                if (isYouTubeMode) {
+                                    IconButton(onClick = { executeOnlineSearch(searchQuery) }) {
+                                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Cari Sekarang", tint = GoldfinchAccent)
+                                    }
+                                }
                             }
                         }
                     },
@@ -318,7 +326,16 @@ fun HomeScreen(
                             CircularProgressIndicator(color = GoldfinchAccent)
                         }
                     } else if (onlineResults.isEmpty()) {
-                        // Riwayat Pencarian + Terakhir Diputar (Mirip Referensi Gambar)
+                        if (searchStatusMessage.isNotEmpty()) {
+                            Text(
+                                text = searchStatusMessage,
+                                color = GoldfinchAccent,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+
+                        // Riwayat Pencarian + Terakhir Diputar
                         LazyColumn(contentPadding = PaddingValues(bottom = 175.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(searchHistory) { hist ->
                                 Row(
