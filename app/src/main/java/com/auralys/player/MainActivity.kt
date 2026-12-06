@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -17,6 +18,7 @@ import com.auralys.player.audio.LocalAudioRepository
 import com.auralys.player.audio.MusicPlayerController
 import com.auralys.player.ui.screens.HomeScreen
 import com.auralys.player.ui.screens.ListenTogetherScreen
+import com.auralys.player.ui.screens.NowPlayingScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,26 +33,37 @@ class MainActivity : ComponentActivity() {
         setContent {
             var tracks by remember { mutableStateOf<List<AudioTrack>>(emptyList()) }
             var showTogether by remember { mutableStateOf(false) }
+            var showNowPlaying by remember { mutableStateOf(false) }
 
-            val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Manifest.permission.READ_MEDIA_AUDIO
             } else {
                 Manifest.permission.READ_EXTERNAL_STORAGE
             }
 
             val launcher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (granted) {
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { result ->
+                if (result[audioPermission] == true) {
                     tracks = LocalAudioRepository.loadDeviceMp3(this)
                 }
             }
 
             LaunchedEffect(Unit) {
-                if (ContextCompat.checkSelfPermission(this@MainActivity, permission) == PackageManager.PERMISSION_GRANTED) {
+                controller.pollProgress()
+            }
+
+            LaunchedEffect(Unit) {
+                if (ContextCompat.checkSelfPermission(this@MainActivity, audioPermission) == PackageManager.PERMISSION_GRANTED) {
                     tracks = LocalAudioRepository.loadDeviceMp3(this@MainActivity)
                 } else {
-                    launcher.launch(permission)
+                    val perms = buildList {
+                        add(audioPermission)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray()
+                    launcher.launch(perms)
                 }
             }
 
@@ -58,13 +71,26 @@ class MainActivity : ComponentActivity() {
                 onDispose { controller.release() }
             }
 
-            if (showTogether) {
-                ListenTogetherScreen(onBack = { showTogether = false })
-            } else {
-                HomeScreen(
+            BackHandler(enabled = showNowPlaying || showTogether) {
+                when {
+                    showNowPlaying -> showNowPlaying = false
+                    showTogether -> showTogether = false
+                }
+            }
+
+            when {
+                showNowPlaying -> NowPlayingScreen(
+                    controller = controller,
+                    onCollapse = { showNowPlaying = false }
+                )
+                showTogether -> ListenTogetherScreen(
+                    onBack = { showTogether = false }
+                )
+                else -> HomeScreen(
                     tracks = tracks,
                     controller = controller,
-                    onOpenListenTogether = { showTogether = true }
+                    onOpenListenTogether = { showTogether = true },
+                    onOpenNowPlaying = { showNowPlaying = true }
                 )
             }
         }
