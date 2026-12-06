@@ -89,6 +89,9 @@ class MainActivity : ComponentActivity() {
                 else -> HomeScreen(
                     tracks = tracks,
                     controller = controller,
+                    onRefreshLocalTracks = {
+                        tracks = LocalAudioRepository.loadDeviceMp3(this@MainActivity)
+                    },
                     onOpenListenTogether = { showTogether = true },
                     onOpenNowPlaying = { showNowPlaying = true }
                 )
