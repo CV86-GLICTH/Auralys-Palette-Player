@@ -44,6 +44,13 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
+
+    // Library HTTP Client untuk mengambil stream YouTube Music & Download Offline
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+}
+
 
     // Media3 ExoPlayer
     implementation("androidx.media3:media3-exoplayer:1.4.1")
