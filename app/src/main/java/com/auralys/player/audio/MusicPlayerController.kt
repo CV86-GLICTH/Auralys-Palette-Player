@@ -18,6 +18,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -26,6 +27,7 @@ class MusicPlayerController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
+    private var lyricsJob: Job? = null
 
     var playlist by mutableStateOf<List<AudioTrack>>(emptyList())
         private set
@@ -46,6 +48,13 @@ class MusicPlayerController(private val context: Context) {
 
     var syncedLyrics by mutableStateOf<List<LyricLine>>(emptyList())
         private set
+    var enhancedLyrics by mutableStateOf<List<EnhancedLyricLine>>(emptyList())
+        private set
+    var lyricsSource by mutableStateOf("")
+        private set
+    var isLoadingLyrics by mutableStateOf(false)
+        private set
+
     var userPlaylists by mutableStateOf<List<UserPlaylist>>(PlaylistStorage.loadPlaylists(context))
         private set
     var recentPlayed by mutableStateOf<List<AudioTrack>>(emptyList())
@@ -90,11 +99,30 @@ class MusicPlayerController(private val context: Context) {
         }
     }
 
-    private fun loadLyricsFor(track: AudioTrack) {
+    private fun loadLyricsFor(track: AudioTrack, preferredSource: String? = null) {
+        lyricsJob?.cancel()
         syncedLyrics = emptyList()
-        scope.launch {
-            syncedLyrics = OnlineMusicService.fetchSyncedLyrics(track.title, track.artist)
+        enhancedLyrics = emptyList()
+        lyricsSource = ""
+        isLoadingLyrics = true
+
+        lyricsJob = scope.launch {
+            val targetDuration = durationMs.coerceAtLeast(track.duration).coerceAtLeast(180_000L)
+            val result = OnlineMusicService.fetchEnhancedLyrics(
+                title = track.title,
+                artist = track.artist,
+                durationMs = targetDuration,
+                preferredSource = preferredSource
+            )
+            enhancedLyrics = result.lines
+            syncedLyrics = result.lines.map { LyricLine(it.timeMs, it.text) }
+            lyricsSource = result.sourceName
+            isLoadingLyrics = false
         }
+    }
+
+    fun reloadLyrics(preferredSource: String? = null) {
+        currentTrack?.let { loadLyricsFor(it, preferredSource) }
     }
 
     suspend fun pollProgress() {
@@ -103,7 +131,8 @@ class MusicPlayerController(private val context: Context) {
                 currentPositionMs = it.currentPosition.coerceAtLeast(0L)
                 if (it.duration > 0L) durationMs = it.duration
             }
-            delay(300L)
+            // Polling lebih cepat saat memutar agar animasi lirik kata-demi-kata mulus
+            delay(if (isPlaying) 80L else 250L)
         }
     }
 
@@ -221,6 +250,8 @@ class MusicPlayerController(private val context: Context) {
     }
 
     fun release() {
+        lyricsJob?.cancel()
         controllerFuture?.let { MediaController.releaseFuture(it) }
     }
 }
+```
