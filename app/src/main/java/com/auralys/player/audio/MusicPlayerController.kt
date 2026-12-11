@@ -15,6 +15,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.auralys.player.overlay.DynamicIslandBus
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +61,13 @@ class MusicPlayerController(private val context: Context) {
     var recentPlayed by mutableStateOf<List<AudioTrack>>(emptyList())
         private set
 
+    val currentSoundStyle: SoundStyle get() = AudioEffectsManager.currentSoundStyle
+    val currentEqPreset: EqPreset get() = AudioEffectsManager.currentEqPreset
+    val eqBandFreqsHz: List<Int> get() = AudioEffectsManager.bandFreqsHz
+    val eqBandLevelsMb: List<Int> get() = AudioEffectsManager.bandLevelsMb
+    val eqMinLevelMb: Int get() = AudioEffectsManager.minLevelMb
+    val eqMaxLevelMb: Int get() = AudioEffectsManager.maxLevelMb
+
     init {
         val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(context, sessionToken).buildAsync()
@@ -103,6 +111,7 @@ class MusicPlayerController(private val context: Context) {
         lyricsJob?.cancel()
         syncedLyrics = emptyList()
         enhancedLyrics = emptyList()
+        DynamicIslandBus.lyricsFlow.value = emptyList()
         lyricsSource = ""
         isLoadingLyrics = true
 
@@ -116,6 +125,7 @@ class MusicPlayerController(private val context: Context) {
             )
             enhancedLyrics = result.lines
             syncedLyrics = result.lines.map { LyricLine(it.timeMs, it.text) }
+            DynamicIslandBus.lyricsFlow.value = result.lines
             lyricsSource = result.sourceName
             isLoadingLyrics = false
         }
@@ -125,13 +135,24 @@ class MusicPlayerController(private val context: Context) {
         currentTrack?.let { loadLyricsFor(it, preferredSource) }
     }
 
+    fun selectSoundStyle(style: SoundStyle) {
+        AudioEffectsManager.applySoundStyle(style)
+    }
+
+    fun selectEqPreset(preset: EqPreset) {
+        AudioEffectsManager.applyEqPreset(preset)
+    }
+
+    fun setEqBandLevel(bandIndex: Int, levelMb: Int) {
+        AudioEffectsManager.setBandLevel(bandIndex, levelMb)
+    }
+
     suspend fun pollProgress() {
         while (true) {
             mediaController?.let {
                 currentPositionMs = it.currentPosition.coerceAtLeast(0L)
                 if (it.duration > 0L) durationMs = it.duration
             }
-            // Polling lebih cepat saat memutar agar animasi lirik kata-demi-kata mulus
             delay(if (isPlaying) 80L else 250L)
         }
     }
@@ -254,4 +275,3 @@ class MusicPlayerController(private val context: Context) {
         controllerFuture?.let { MediaController.releaseFuture(it) }
     }
 }
-```
