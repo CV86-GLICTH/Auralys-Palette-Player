@@ -232,6 +232,10 @@ class MusicPlayerController(private val context: Context) {
         PlaylistStorage.savePlaylists(context, updated)
     }
 
+    fun refreshPlaylists() {
+        userPlaylists = PlaylistStorage.loadPlaylists(context)
+    }
+
     fun addTrackToPlaylist(playlistName: String, track: AudioTrack) {
         val updated = userPlaylists.map { pl ->
             if (pl.name == playlistName && pl.tracks.none { it.id == track.id }) {
