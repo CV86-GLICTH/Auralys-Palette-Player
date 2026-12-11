@@ -3,17 +3,12 @@ package com.auralys.player.ui.screens
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.ui.text.TextStyle
-import com.auralys.player.audio.EnhancedLyricLine
-import com.auralys.player.audio.EnhancedLrcParser
-import com.auralys.player.audio.WordToken
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,11 +26,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auralys.player.audio.EnhancedLrcParser
+import com.auralys.player.audio.EnhancedLyricLine
 import com.auralys.player.audio.MusicPlayerController
+import com.auralys.player.audio.WordToken
 import com.auralys.player.ui.theme.*
 import java.util.Locale
 
@@ -55,7 +54,7 @@ fun NowPlayingScreen(
     var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
     var isDraggingSlider by remember { mutableStateOf(false) }
 
-        val lyrics = controller.syncedLyrics
+    val lyrics = controller.syncedLyrics
     val enhancedLyrics = remember(lyrics, duration) {
         EnhancedLrcParser.fromPlainLines(
             lines = lyrics.map { it.timeMs to it.text },
@@ -63,6 +62,9 @@ fun NowPlayingScreen(
         )
     }
 
+    val activeLyricIndex = remember(enhancedLyrics, position) {
+        enhancedLyrics.indexOfLast { it.timeMs <= position }
+    }
     val lyricListState = rememberLazyListState()
 
     LaunchedEffect(activeLyricIndex, showLyricsSheet) {
@@ -171,7 +173,7 @@ fun NowPlayingScreen(
                 }
             }
 
-            // Tengah: Beralih antara Artwork Besar atau Synced Lyrics Fullscreen
+            // Tengah: Beralih antara Artwork Besar atau Synced Lyrics Fullscreen (kata demi kata)
             if (showLyricsSheet) {
                 Box(
                     modifier = Modifier
@@ -183,7 +185,7 @@ fun NowPlayingScreen(
                         .border(1.dp, IndianRedMuted.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                         .padding(16.dp)
                 ) {
-                    if (lyrics.isEmpty()) {
+                    if (enhancedLyrics.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
                                 "Synced lyrics tidak tersedia untuk lagu ini.\nPastikan judul lagu & artis sesuai.",
@@ -192,22 +194,13 @@ fun NowPlayingScreen(
                             )
                         }
                     } else {
-                        LazyColumn(
-                            state = lyricListState,
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(lyrics) { idx, line ->
-                                val isActive = idx == activeLyricIndex
-                                Text(
-                                    text = line.text,
-                                    color = if (isActive) ButterText else ButterText.copy(alpha = 0.42f),
-                                    fontSize = if (isActive) 20.sp else 16.sp,
-                                    fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    modifier = Modifier.clickable { controller.seekTo(line.timeMs) }
-                                )
-                            }
-                        }
+                        WordByWordLyricsList(
+                            lines = enhancedLyrics,
+                            activeIndex = activeLyricIndex,
+                            positionMs = position,
+                            listState = lyricListState,
+                            onSeekTo = { controller.seekTo(it) }
+                        )
                     }
                 }
             } else {
@@ -238,8 +231,8 @@ fun NowPlayingScreen(
 
             // Kontrol Bawah
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Baris lirik aktif langsung muncul di atas judul lagu seperti screenshot Spotify
-                val currentLyricText = lyrics.getOrNull(activeLyricIndex)?.text ?: "♪ ${track.title}"
+                // Baris lirik aktif langsung muncul di atas judul lagu
+                val currentLyricText = enhancedLyrics.getOrNull(activeLyricIndex)?.text ?: "♪ ${track.title}"
                 Text(
                     text = currentLyricText,
                     color = GoldfinchAccent,
@@ -385,7 +378,7 @@ fun NowPlayingScreen(
                         .padding(horizontal = 16.dp, vertical = 13.dp)
                 ) {
                     Text(
-                        text = if (showLyricsSheet) "Tutup pratinjau lirik" else "Pratinjau lirik (${lyrics.size} baris)",
+                        text = if (showLyricsSheet) "Tutup pratinjau lirik" else "Pratinjau lirik (${enhancedLyrics.size} baris)",
                         color = ButterText,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -402,9 +395,121 @@ fun NowPlayingScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WordByWordLyricsList(
+    lines: List<EnhancedLyricLine>,
+    activeIndex: Int,
+    positionMs: Long,
+    listState: LazyListState,
+    onSeekTo: (Long) -> Unit
+) {
+    LazyColumn(
+        state = listState,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        itemsIndexed(lines) { idx, line ->
+            val isActive = idx == activeIndex
+            val isPassed = idx < activeIndex
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSeekTo(line.timeMs) }
+                    .padding(vertical = 2.dp)
+            ) {
+                if (isActive && line.words.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        line.words.forEach { token ->
+                            AnimatedWordText(
+                                token = token,
+                                positionMs = positionMs,
+                                onClick = { onSeekTo(token.startTimeMs) }
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = line.text,
+                        color = when {
+                            isActive -> GoldfinchAccent
+                            isPassed -> ButterText.copy(alpha = 0.55f)
+                            else -> ButterText.copy(alpha = 0.35f)
+                        },
+                        fontSize = if (isActive) 21.sp else 16.sp,
+                        fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        lineHeight = if (isActive) 28.sp else 22.sp
+                    )
+                }
+
+                if (!line.translation.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = line.translation,
+                        color = ButterText.copy(alpha = if (isActive) 0.8f else 0.45f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedWordText(
+    token: WordToken,
+    positionMs: Long,
+    onClick: () -> Unit
+) {
+    val rawProgress = ((positionMs - token.startTimeMs).toFloat() /
+        (token.endTimeMs - token.startTimeMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+
+    val progress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 80, easing = LinearEasing),
+        label = "wordFill"
+    )
+
+    val textStyle = when {
+        progress <= 0.01f -> TextStyle(
+            color = ButterText.copy(alpha = 0.38f),
+            fontSize = 21.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        progress >= 0.99f -> TextStyle(
+            color = GoldfinchAccent,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        else -> TextStyle(
+            brush = Brush.horizontalGradient(
+                0.0f to GoldfinchAccent,
+                progress to GoldfinchAccent,
+                (progress + 0.02f).coerceAtMost(1.0f) to ButterText.copy(alpha = 0.38f),
+                1.0f to ButterText.copy(alpha = 0.38f)
+            ),
+            fontSize = 21.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+    }
+
+    Text(
+        text = token.text,
+        style = textStyle,
+        modifier = Modifier.clickable { onClick() }
+    )
+}
+
 private fun formatTime(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
+```
