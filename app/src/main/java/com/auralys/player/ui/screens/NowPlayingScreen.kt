@@ -1,5 +1,14 @@
 package com.auralys.player.ui.screens
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.text.TextStyle
+import com.auralys.player.audio.EnhancedLyricLine
+import com.auralys.player.audio.EnhancedLrcParser
+import com.auralys.player.audio.WordToken
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
