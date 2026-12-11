@@ -16,6 +16,11 @@ data class LyricLine(
     val text: String
 )
 
+data class LyricFetchResult(
+    val lines: List<EnhancedLyricLine>,
+    val sourceName: String
+)
+
 object OnlineMusicService {
     private val invidiousInstances = listOf(
         "https://inv.nadeko.net",
@@ -79,7 +84,8 @@ object OnlineMusicService {
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
                 }
                 if (conn.responseCode == 200) {
-                    val items = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("items") ?: JSONArray()
+                    val items = JSONObject(conn.inputStream.bufferedReader().readText())
+                        .optJSONArray("items") ?: JSONArray()
                     val results = mutableListOf<AudioTrack>()
                     for (i in 0 until items.length().coerceAtMost(20)) {
                         val item = items.getJSONObject(i)
@@ -108,7 +114,6 @@ object OnlineMusicService {
     }
 
     suspend fun resolveAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-        // METODE 1 (Paling Cepat & Stabil): InnerTube Android Client API langsung dari HP pengguna
         val androidClients = listOf(
             Triple("ANDROID_MUSIC", "7.11.50", "com.google.android.apps.youtube.music/7.11.50 (Linux; U; Android 13) gzip"),
             Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 13) gzip"),
@@ -166,7 +171,6 @@ object OnlineMusicService {
             }
         }
 
-        // METODE 2 (Cadangan): Invidious proxy stream
         for (baseUrl in invidiousInstances) {
             try {
                 val url = URL("$baseUrl/api/v1/videos/$videoId")
@@ -190,7 +194,6 @@ object OnlineMusicService {
             }
         }
 
-        // METODE 3 (Cadangan Terakhir): Piped stream
         for (baseUrl in pipedInstances) {
             try {
                 val url = URL("$baseUrl/streams/$videoId")
@@ -199,7 +202,8 @@ object OnlineMusicService {
                     readTimeout = 5000
                 }
                 if (conn.responseCode == 200) {
-                    val audioStreams = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("audioStreams") ?: continue
+                    val audioStreams = JSONObject(conn.inputStream.bufferedReader().readText())
+                        .optJSONArray("audioStreams") ?: continue
                     for (i in 0 until audioStreams.length()) {
                         val streamUrl = audioStreams.getJSONObject(i).optString("url", "")
                         if (streamUrl.isNotEmpty()) return@withContext streamUrl
@@ -237,15 +241,92 @@ object OnlineMusicService {
         }
     }
 
-    suspend fun fetchSyncedLyrics(title: String, artist: String): List<LyricLine> = withContext(Dispatchers.IO) {
-        try {
-            val cleanTitle = title.replace(Regex("\\(.*?\\)|\\[.*?]|Official.*|Video.*|Lirik.*", RegexOption.IGNORE_CASE), "").trim()
-            val q = URLEncoder.encode("$cleanTitle $artist", "UTF-8")
+    /**
+     * Multi-sumber lirik untuk kata-demi-kata dan terjemahan:
+     * 1. LRCLIB Exact Match (/api/get)
+     * 2. LRCLIB Search (/api/search)
+     * 3. NetEase Cloud Music (sering menyertakan LRC + terjemahan tlyric)
+     * 4. Plain Lyrics fallback dari LRCLIB
+     */
+    suspend fun fetchEnhancedLyrics(
+        title: String,
+        artist: String,
+        durationMs: Long = 240_000L,
+        preferredSource: String? = null
+    ): LyricFetchResult = withContext(Dispatchers.IO) {
+        val cleanTitle = cleanQueryText(title)
+        val cleanArtist = cleanQueryText(artist)
+        val safeDuration = durationMs.coerceAtLeast(60_000L)
+
+        if (preferredSource.equals("NetEase", ignoreCase = true)) {
+            fetchFromNetEase(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
+        }
+
+        // Sumber 1: LRCLIB Exact Match (paling akurat karena cocok dengan durasi)
+        if (preferredSource == null || preferredSource.equals("LRCLIB", ignoreCase = true)) {
+            fetchFromLrcLibExact(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
+            // Sumber 2: LRCLIB Search
+            fetchFromLrcLibSearch(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
+        }
+
+        // Sumber 3: NetEase Cloud Music (LRC + Terjemahan)
+        fetchFromNetEase(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
+
+        // Sumber 4: Plain Lyrics fallback dari LRCLIB
+        fetchPlainFromLrcLib(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
+
+        LyricFetchResult(emptyList(), "")
+    }
+
+    /**
+     * Tetap dipertahankan untuk kompatibilitas mundur.
+     */
+    suspend fun fetchSyncedLyrics(title: String, artist: String): List<LyricLine> {
+        val result = fetchEnhancedLyrics(title, artist)
+        return result.lines.map { LyricLine(it.timeMs, it.text) }
+    }
+
+    private fun fetchFromLrcLibExact(
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): LyricFetchResult? {
+        return try {
+            val t = URLEncoder.encode(title, "UTF-8")
+            val a = URLEncoder.encode(artist, "UTF-8")
+            val durSec = (durationMs / 1000L).coerceAtLeast(1L)
+            val url = URL("https://lrclib.net/api/get?track_name=$t&artist_name=$a&duration=$durSec")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", "AuralysPlayer/5.0")
+            }
+            if (conn.responseCode == 200) {
+                val obj = JSONObject(conn.inputStream.bufferedReader().readText())
+                val synced = obj.optString("syncedLyrics", "")
+                if (synced.isNotBlank() && synced != "null") {
+                    val parsed = EnhancedLrcParser.parse(synced, durationMs)
+                    if (parsed.isNotEmpty()) return LyricFetchResult(parsed, "LRCLIB")
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchFromLrcLibSearch(
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): LyricFetchResult? {
+        return try {
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
             val url = URL("https://lrclib.net/api/search?q=$q")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
                 readTimeout = 5000
-                setRequestProperty("User-Agent", "AuralysPlayer/4.2")
+                setRequestProperty("User-Agent", "AuralysPlayer/5.0")
             }
             if (conn.responseCode == 200) {
                 val arr = JSONArray(conn.inputStream.bufferedReader().readText())
@@ -253,31 +334,107 @@ object OnlineMusicService {
                     val obj = arr.getJSONObject(i)
                     val synced = obj.optString("syncedLyrics", "")
                     if (synced.isNotBlank() && synced != "null") {
-                        return@withContext parseLrc(synced)
+                        val parsed = EnhancedLrcParser.parse(synced, durationMs)
+                        if (parsed.isNotEmpty()) return LyricFetchResult(parsed, "LRCLIB")
                     }
                 }
             }
+            null
         } catch (_: Exception) {
+            null
         }
-        emptyList()
     }
 
-    private fun parseLrc(lrcContent: String): List<LyricLine> {
-        val lines = mutableListOf<LyricLine>()
-        val regex = Regex("\\[(\\d{2}):(\\d{2})\\.(\\d{2,3})](.*)")
-        lrcContent.lines().forEach { line ->
-            val match = regex.find(line.trim())
-            if (match != null) {
-                val min = match.groupValues[1].toLongOrNull() ?: 0L
-                val sec = match.groupValues[2].toLongOrNull() ?: 0L
-                val msPart = match.groupValues[3]
-                val ms = if (msPart.length == 2) (msPart.toLongOrNull() ?: 0L) * 10L else (msPart.toLongOrNull() ?: 0L)
-                val text = match.groupValues[4].trim()
-                if (text.isNotEmpty()) {
-                    lines.add(LyricLine(min * 60_000L + sec * 1_000L + ms, text))
+    private fun fetchPlainFromLrcLib(
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): LyricFetchResult? {
+        return try {
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
+            val url = URL("https://lrclib.net/api/search?q=$q")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", "AuralysPlayer/5.0")
+            }
+            if (conn.responseCode == 200) {
+                val arr = JSONArray(conn.inputStream.bufferedReader().readText())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val plain = obj.optString("plainLyrics", "")
+                    if (plain.isNotBlank() && plain != "null") {
+                        val rawLines = plain.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                        if (rawLines.isNotEmpty()) {
+                            val stepMs = (durationMs / rawLines.size).coerceAtLeast(1500L)
+                            val timed = rawLines.mapIndexed { idx, line ->
+                                (idx * stepMs) to line
+                            }
+                            return LyricFetchResult(
+                                lines = EnhancedLrcParser.fromPlainLines(timed, durationMs),
+                                sourceName = "LRCLIB (Teks)"
+                            )
+                        }
+                    }
                 }
             }
+            null
+        } catch (_: Exception) {
+            null
         }
-        return lines.sortedBy { it.timeMs }
+    }
+
+    private fun fetchFromNetEase(
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): LyricFetchResult? {
+        return try {
+            val q = URLEncoder.encode("$title $artist", "UTF-8")
+            val searchUrl = URL("https://music.163.com/api/search/get?s=$q&type=1&limit=3")
+            val searchConn = (searchUrl.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Referer", "https://music.163.com/")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile)")
+            }
+            if (searchConn.responseCode != 200) return null
+
+            val songs = JSONObject(searchConn.inputStream.bufferedReader().readText())
+                .optJSONObject("result")
+                ?.optJSONArray("songs") ?: return null
+            if (songs.length() == 0) return null
+
+            val songId = songs.getJSONObject(0).optLong("id", 0L)
+            if (songId == 0L) return null
+
+            val lyricUrl = URL("https://music.163.com/api/song/lyric?id=$songId&lv=1&tv=1")
+            val lyricConn = (lyricUrl.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Referer", "https://music.163.com/")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile)")
+            }
+            if (lyricConn.responseCode != 200) return null
+
+            val root = JSONObject(lyricConn.inputStream.bufferedReader().readText())
+            val lrc = root.optJSONObject("lrc")?.optString("lyric", "") ?: ""
+            val tLrc = root.optJSONObject("tlyric")?.optString("lyric", "") ?: ""
+            if (lrc.isBlank()) return null
+
+            val combined = if (tLrc.isNotBlank()) "$lrc\n$tLrc" else lrc
+            val parsed = EnhancedLrcParser.parse(combined, durationMs)
+            if (parsed.isNotEmpty()) LyricFetchResult(parsed, "NetEase") else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun cleanQueryText(raw: String): String {
+        return raw.replace(
+            Regex("\\(.*?\\)|\\[.*?]|Official.*|Video.*|Lirik.*|Lyrics.*|Topic", RegexOption.IGNORE_CASE),
+            ""
+        ).replace("-", " ").replace(Regex("\\s+"), " ").trim()
     }
 }
+```
