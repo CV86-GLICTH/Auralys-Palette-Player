@@ -54,12 +54,13 @@ fun NowPlayingScreen(
     var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
     var isDraggingSlider by remember { mutableStateOf(false) }
 
-    val lyrics = controller.syncedLyrics
-    val enhancedLyrics = remember(lyrics, duration) {
-        EnhancedLrcParser.fromPlainLines(
-            lines = lyrics.map { it.timeMs to it.text },
-            totalDurationMs = duration
-        )
+    val enhancedLyrics = controller.enhancedLyrics.ifEmpty {
+        remember(controller.syncedLyrics, duration) {
+            EnhancedLrcParser.fromPlainLines(
+                lines = controller.syncedLyrics.map { it.timeMs to it.text },
+                totalDurationMs = duration
+            )
+        }
     }
 
     val activeLyricIndex = remember(enhancedLyrics, position) {
@@ -169,13 +170,13 @@ fun NowPlayingScreen(
                     Text("Auralys Audio", color = ButterText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
                 IconButton(onClick = { showLyricsSheet = !showLyricsSheet }) {
-                    Icon(Icons.Rounded.Lyrics, contentDescription = "Lirik", tint = if (lyrics.isNotEmpty()) GoldfinchAccent else ButterText)
+                    Icon(Icons.Rounded.Lyrics, contentDescription = "Lirik", tint = if (enhancedLyrics.isNotEmpty()) GoldfinchAccent else ButterText)
                 }
             }
 
             // Tengah: Beralih antara Artwork Besar atau Synced Lyrics Fullscreen (kata demi kata)
             if (showLyricsSheet) {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -185,10 +186,50 @@ fun NowPlayingScreen(
                         .border(1.dp, IndianRedMuted.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                         .padding(16.dp)
                 ) {
+                    // Baris pemilih sumber lirik (LRCLIB / NetEase)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            text = if (controller.isLoadingLyrics) {
+                                "Mencari lirik..."
+                            } else if (controller.lyricsSource.isNotEmpty()) {
+                                "Sumber: ${controller.lyricsSource}"
+                            } else {
+                                "Lirik"
+                            },
+                            color = GoldfinchAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("LRCLIB", "NetEase").forEach { src ->
+                                val selected = controller.lyricsSource.startsWith(src, ignoreCase = true)
+                                Text(
+                                    text = src,
+                                    color = if (selected) BistreBg else ButterText.copy(alpha = 0.8f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) GoldfinchAccent else GarnetDeep.copy(alpha = 0.6f))
+                                        .clickable { controller.reloadLyrics(src) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (enhancedLyrics.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
-                                "Synced lyrics tidak tersedia untuk lagu ini.\nPastikan judul lagu & artis sesuai.",
+                                if (controller.isLoadingLyrics) {
+                                    "Memuat lirik dari beberapa sumber..."
+                                } else {
+                                    "Synced lyrics tidak tersedia untuk lagu ini.\nCoba ganti sumber lirik di pojok kanan atas."
+                                },
                                 color = ButterText.copy(alpha = 0.7f),
                                 fontSize = 14.sp
                             )
@@ -231,7 +272,6 @@ fun NowPlayingScreen(
 
             // Kontrol Bawah
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Baris lirik aktif langsung muncul di atas judul lagu
                 val currentLyricText = enhancedLyrics.getOrNull(activeLyricIndex)?.text ?: "♪ ${track.title}"
                 Text(
                     text = currentLyricText,
@@ -254,7 +294,6 @@ fun NowPlayingScreen(
                         Text(track.artist, color = ButterText.copy(alpha = 0.7f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
 
-                    // Tombol (+) untuk Tambah ke Playlist
                     IconButton(
                         onClick = { showAddToPlaylistDialog = true },
                         modifier = Modifier
@@ -365,7 +404,6 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Kartu Pratinjau Lirik
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
