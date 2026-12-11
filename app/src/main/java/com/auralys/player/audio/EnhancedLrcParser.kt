@@ -100,7 +100,11 @@ object EnhancedLrcParser {
             var cursorMs = lineStartMs
             return rawWords.mapIndexed { idx, word ->
                 val share = (lineDuration * word.length) / totalChars
-                val endMs = if (idx == rawWords.lastIndex) lineEndMs else (cursorMs + share).coerceAtMost(lineEndMs)
+                val endMs = if (idx == rawWords.lastIndex) {
+                    lineEndMs
+                } else {
+                    (cursorMs + share).coerceAtMost(lineEndMs)
+                }
                 val token = WordToken(text = word, startTimeMs = cursorMs, endTimeMs = endMs)
                 cursorMs = endMs
                 token
@@ -170,3 +174,4 @@ object EnhancedLrcParser {
         return (minutes * 60_000L) + (seconds * 1_000L) + millis
     }
 }
+```
