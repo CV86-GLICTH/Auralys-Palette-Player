@@ -35,6 +35,7 @@ import com.auralys.player.audio.EnhancedLrcParser
 import com.auralys.player.audio.EnhancedLyricLine
 import com.auralys.player.audio.MusicPlayerController
 import com.auralys.player.audio.WordToken
+import com.auralys.player.ui.components.ImportPlaylistDialog
 import com.auralys.player.ui.theme.*
 import java.util.Locale
 
@@ -46,6 +47,7 @@ fun NowPlayingScreen(
     val track = controller.currentTrack ?: return
     var showLyricsSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
 
@@ -76,6 +78,13 @@ fun NowPlayingScreen(
 
     LaunchedEffect(position, isDraggingSlider) {
         if (!isDraggingSlider) sliderPosition = position.toFloat()
+    }
+
+    if (showImportDialog) {
+        ImportPlaylistDialog(
+            onDismiss = { showImportDialog = false },
+            onImportSuccess = { _, _ -> controller.refreshPlaylists() }
+        )
     }
 
     if (showAddToPlaylistDialog) {
@@ -110,6 +119,16 @@ fun NowPlayingScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("+ Buat & Simpan", color = BistreBg, fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showAddToPlaylistDialog = false
+                            showImportDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Impor Spotify / CSV / M3U", color = GoldfinchAccent, fontWeight = FontWeight.Bold)
                     }
 
                     controller.userPlaylists.forEach { pl ->
@@ -186,7 +205,6 @@ fun NowPlayingScreen(
                         .border(1.dp, IndianRedMuted.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
                         .padding(16.dp)
                 ) {
-                    // Baris pemilih sumber lirik (LRCLIB / NetEase)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -550,4 +568,3 @@ private fun formatTime(ms: Long): String {
     val seconds = totalSeconds % 60L
     return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
-```
