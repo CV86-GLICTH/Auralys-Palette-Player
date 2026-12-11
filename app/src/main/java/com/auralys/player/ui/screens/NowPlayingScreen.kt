@@ -55,10 +55,14 @@ fun NowPlayingScreen(
     var sliderPosition by remember { mutableFloatStateOf(position.toFloat()) }
     var isDraggingSlider by remember { mutableStateOf(false) }
 
-    val lyrics = controller.syncedLyrics
-    val activeLyricIndex = remember(lyrics, position) {
-        lyrics.indexOfLast { it.timeMs <= position }
+        val lyrics = controller.syncedLyrics
+    val enhancedLyrics = remember(lyrics, duration) {
+        EnhancedLrcParser.fromPlainLines(
+            lines = lyrics.map { it.timeMs to it.text },
+            totalDurationMs = duration
+        )
     }
+
     val lyricListState = rememberLazyListState()
 
     LaunchedEffect(activeLyricIndex, showLyricsSheet) {
