@@ -174,4 +174,3 @@ object EnhancedLrcParser {
         return (minutes * 60_000L) + (seconds * 1_000L) + millis
     }
 }
-```
