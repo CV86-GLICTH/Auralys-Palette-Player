@@ -314,4 +314,3 @@ private fun MiniEqualizerBars(isPlaying: Boolean, color: Color) {
         }
     }
 }
-```
