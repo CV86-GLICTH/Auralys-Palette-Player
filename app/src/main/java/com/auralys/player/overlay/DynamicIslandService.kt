@@ -300,4 +300,3 @@ object DynamicIslandHelper {
         context.stopService(Intent(context, DynamicIslandService::class.java))
     }
 }
-```
