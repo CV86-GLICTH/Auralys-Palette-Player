@@ -52,7 +52,7 @@ class Spatial8DAudioProcessor : BaseAudioProcessor() {
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount != 2) {
-            return AudioProcessor.AudioFormat.NOT_ENABLED
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         sampleRateHz = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         return inputAudioFormat
