@@ -23,10 +23,11 @@ data class LyricFetchResult(
 
 object OnlineMusicService {
     private val invidiousInstances = listOf(
+        "https://inv.thepixora.com",
+        "https://invidious.tiekoetter.com",
+        "https://yt.chocolatemoo53.com",
         "https://inv.nadeko.net",
-        "https://invidious.nerdvpn.de",
-        "https://iv.ggtyler.dev",
-        "https://invidious.privacyredirect.com"
+        "https://invidious.nerdvpn.de"
     )
 
     private val pipedInstances = listOf(
@@ -39,14 +40,13 @@ object OnlineMusicService {
         if (query.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode(query, "UTF-8")
 
-        // 1. Cari lewat Invidious API
         for (baseUrl in invidiousInstances) {
             try {
                 val url = URL("$baseUrl/api/v1/search?q=$encoded&type=video")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 5000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/5.0")
                 }
                 if (conn.responseCode == 200) {
                     val arr = JSONArray(conn.inputStream.bufferedReader().readText())
@@ -74,14 +74,13 @@ object OnlineMusicService {
             }
         }
 
-        // 2. Cadangan: Piped API
         for (baseUrl in pipedInstances) {
             try {
                 val url = URL("$baseUrl/search?q=$encoded&filter=all")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 5000
                     readTimeout = 5000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/5.0")
                 }
                 if (conn.responseCode == 200) {
                     val items = JSONObject(conn.inputStream.bufferedReader().readText())
@@ -114,13 +113,31 @@ object OnlineMusicService {
     }
 
     suspend fun resolveAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-        val androidClients = listOf(
-            Triple("ANDROID_MUSIC", "7.11.50", "com.google.android.apps.youtube.music/7.11.50 (Linux; U; Android 13) gzip"),
-            Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 13) gzip"),
-            Triple("IOS", "19.29.1", "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)")
+        // METODE 1: InnerTube (prioritaskan ANDROID_VR & cek adaptiveFormats + formats)
+        val clients = listOf(
+            Triple(
+                "ANDROID_VR",
+                "1.60.19",
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            ),
+            Triple(
+                "ANDROID_MUSIC",
+                "7.11.50",
+                "com.google.android.apps.youtube.music/7.11.50 (Linux; U; Android 13) gzip"
+            ),
+            Triple(
+                "ANDROID",
+                "20.10.38",
+                "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+            ),
+            Triple(
+                "IOS",
+                "19.29.1",
+                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"
+            )
         )
 
-        for ((clientName, clientVersion, userAgent) in androidClients) {
+        for ((clientName, clientVersion, userAgent) in clients) {
             try {
                 val url = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -140,6 +157,9 @@ object OnlineMusicService {
                             put("clientVersion", clientVersion)
                             put("hl", "id")
                             put("gl", "ID")
+                            if (clientName.startsWith("ANDROID")) {
+                                put("androidSdkVersion", 33)
+                            }
                         })
                     })
                 }
@@ -149,8 +169,8 @@ object OnlineMusicService {
                 if (conn.responseCode == 200) {
                     val root = JSONObject(conn.inputStream.bufferedReader().readText())
                     val streamingData = root.optJSONObject("streamingData") ?: continue
-                    val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: JSONArray()
 
+                    val adaptive = streamingData.optJSONArray("adaptiveFormats") ?: JSONArray()
                     var bestAudioUrl: String? = null
                     var bestBitrate = -1
                     for (i in 0 until adaptive.length()) {
@@ -166,34 +186,26 @@ object OnlineMusicService {
                         }
                     }
                     if (bestAudioUrl != null) return@withContext bestAudioUrl
-                }
-            } catch (_: Exception) {
-            }
-        }
 
-        for (baseUrl in invidiousInstances) {
-            try {
-                val url = URL("$baseUrl/api/v1/videos/$videoId")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/4.2")
-                }
-                if (conn.responseCode == 200) {
-                    val obj = JSONObject(conn.inputStream.bufferedReader().readText())
-                    val adaptive = obj.optJSONArray("adaptiveFormats") ?: continue
-                    for (i in 0 until adaptive.length()) {
-                        val fmt = adaptive.getJSONObject(i)
-                        if (fmt.optString("type", "").startsWith("audio/")) {
-                            val streamUrl = fmt.optString("url", "")
-                            if (streamUrl.isNotEmpty()) return@withContext streamUrl
-                        }
+                    // Fallback ke formats (mis. itag 18 MP4+AAC yang sering lolos tanpa PO Token)
+                    val formats = streamingData.optJSONArray("formats") ?: JSONArray()
+                    for (i in 0 until formats.length()) {
+                        val fmt = formats.getJSONObject(i)
+                        val directUrl = fmt.optString("url", "")
+                        if (directUrl.isNotEmpty()) return@withContext directUrl
                     }
                 }
             } catch (_: Exception) {
             }
         }
 
+        // METODE 2: Invidious instances bawaan + dinamis dari api.invidious.io
+        val dynamicInvidious = (invidiousInstances + fetchLiveInvidiousInstances()).distinct()
+        for (baseUrl in dynamicInvidious) {
+            fetchFromInvidiousVideo(baseUrl, videoId)?.let { return@withContext it }
+        }
+
+        // METODE 3: Piped instances
         for (baseUrl in pipedInstances) {
             try {
                 val url = URL("$baseUrl/streams/$videoId")
@@ -214,6 +226,68 @@ object OnlineMusicService {
         }
 
         null
+    }
+
+    private fun fetchFromInvidiousVideo(baseUrl: String, videoId: String): String? {
+        return try {
+            val url = URL("$baseUrl/api/v1/videos/$videoId")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android 13; Mobile) Auralys/5.0")
+            }
+            if (conn.responseCode != 200) return null
+
+            val obj = JSONObject(conn.inputStream.bufferedReader().readText())
+
+            val adaptive = obj.optJSONArray("adaptiveFormats") ?: JSONArray()
+            for (i in 0 until adaptive.length()) {
+                val fmt = adaptive.getJSONObject(i)
+                if (fmt.optString("type", "").startsWith("audio/")) {
+                    val rawUrl = fmt.optString("url", "")
+                    if (rawUrl.isNotEmpty()) {
+                        return if (rawUrl.startsWith("/")) "$baseUrl$rawUrl" else rawUrl
+                    }
+                }
+            }
+
+            val formatStreams = obj.optJSONArray("formatStreams") ?: JSONArray()
+            for (i in 0 until formatStreams.length()) {
+                val rawUrl = formatStreams.getJSONObject(i).optString("url", "")
+                if (rawUrl.isNotEmpty()) {
+                    return if (rawUrl.startsWith("/")) "$baseUrl$rawUrl" else rawUrl
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchLiveInvidiousInstances(): List<String> {
+        return try {
+            val url = URL("https://api.invidious.io/instances.json?sort_by=api")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 4000
+                setRequestProperty("User-Agent", "AuralysPlayer/5.0")
+            }
+            if (conn.responseCode != 200) return emptyList()
+
+            val arr = JSONArray(conn.inputStream.bufferedReader().readText())
+            val urls = mutableListOf<String>()
+            for (i in 0 until arr.length().coerceAtMost(8)) {
+                val pair = arr.optJSONArray(i) ?: continue
+                val info = pair.optJSONObject(1) ?: continue
+                if (info.optBoolean("api", false)) {
+                    val uri = info.optString("uri", "")
+                    if (uri.startsWith("https://")) urls.add(uri.trimEnd('/'))
+                }
+            }
+            urls
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     suspend fun downloadForOffline(context: Context, track: AudioTrack): File? = withContext(Dispatchers.IO) {
@@ -241,13 +315,6 @@ object OnlineMusicService {
         }
     }
 
-    /**
-     * Multi-sumber lirik untuk kata-demi-kata dan terjemahan:
-     * 1. LRCLIB Exact Match (/api/get)
-     * 2. LRCLIB Search (/api/search)
-     * 3. NetEase Cloud Music (sering menyertakan LRC + terjemahan tlyric)
-     * 4. Plain Lyrics fallback dari LRCLIB
-     */
     suspend fun fetchEnhancedLyrics(
         title: String,
         artist: String,
@@ -262,25 +329,17 @@ object OnlineMusicService {
             fetchFromNetEase(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
         }
 
-        // Sumber 1: LRCLIB Exact Match (paling akurat karena cocok dengan durasi)
         if (preferredSource == null || preferredSource.equals("LRCLIB", ignoreCase = true)) {
             fetchFromLrcLibExact(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
-            // Sumber 2: LRCLIB Search
             fetchFromLrcLibSearch(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
         }
 
-        // Sumber 3: NetEase Cloud Music (LRC + Terjemahan)
         fetchFromNetEase(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
-
-        // Sumber 4: Plain Lyrics fallback dari LRCLIB
         fetchPlainFromLrcLib(cleanTitle, cleanArtist, safeDuration)?.let { return@withContext it }
 
         LyricFetchResult(emptyList(), "")
     }
 
-    /**
-     * Tetap dipertahankan untuk kompatibilitas mundur.
-     */
     suspend fun fetchSyncedLyrics(title: String, artist: String): List<LyricLine> {
         val result = fetchEnhancedLyrics(title, artist)
         return result.lines.map { LyricLine(it.timeMs, it.text) }
@@ -367,9 +426,7 @@ object OnlineMusicService {
                         val rawLines = plain.lines().map { it.trim() }.filter { it.isNotEmpty() }
                         if (rawLines.isNotEmpty()) {
                             val stepMs = (durationMs / rawLines.size).coerceAtLeast(1500L)
-                            val timed = rawLines.mapIndexed { idx, line ->
-                                (idx * stepMs) to line
-                            }
+                            val timed = rawLines.mapIndexed { idx, line -> (idx * stepMs) to line }
                             return LyricFetchResult(
                                 lines = EnhancedLrcParser.fromPlainLines(timed, durationMs),
                                 sourceName = "LRCLIB (Teks)"
