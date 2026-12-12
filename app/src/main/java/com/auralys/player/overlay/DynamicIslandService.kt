@@ -159,9 +159,10 @@ class DynamicIslandService : Service() {
                         DynamicIslandBus.presetFlow.value = all[nextIdx]
                     },
                     onDrag = { dx, dy ->
-                        layoutParams.x += dx.roundToInt()
-                        layoutParams.y = (layoutParams.y + dy.roundToInt()).coerceAtLeast(0)
-                        overlayView?.let { windowManager.updateViewLayout(it, layoutParams) }
+                        val params = this@DynamicIslandService.layoutParams
+                        params.x += dx.roundToInt()
+                        params.y = (params.y + dy.roundToInt()).coerceAtLeast(0)
+                        overlayView?.let { windowManager.updateViewLayout(it, params) }
                     },
                     onCloseOverlay = { stopSelf() }
                 )
